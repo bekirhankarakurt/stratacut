@@ -11,6 +11,8 @@ from pathlib import Path
 
 import uvicorn
 
+from backend.app.core.config import api_port
+
 HEALTH_FAILS_BEFORE_KILL = 4
 HEALTH_INTERVAL_S = 1.0
 
@@ -32,13 +34,9 @@ def _redirect_streams_for_noconsole() -> None:
     sys.stderr = log_file
 
 
-def _port() -> int:
-    return int(os.getenv("PDFSPLITTER_PORT", "8001"))
-
-
 def health_ok(port: int | None = None, timeout: float = 1.2) -> bool:
     """TCP health check that does not share the HTTP worker's GIL."""
-    port = _port() if port is None else port
+    port = api_port() if port is None else port
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=timeout) as sock:
             sock.settimeout(timeout)
@@ -66,7 +64,7 @@ def _run_http_worker() -> None:
     _redirect_streams_for_noconsole()
     from backend.app.main import app  # noqa: WPS433
 
-    port = _port()
+    port = api_port()
     config = uvicorn.Config(
         app,
         host="127.0.0.1",
@@ -100,7 +98,7 @@ def _stop_proc(proc: Process) -> None:
 
 
 def _supervise() -> None:
-    port = _port()
+    port = api_port()
     url = f"http://127.0.0.1:{port}/"
     opened = False
 
@@ -141,7 +139,7 @@ def _supervise() -> None:
 def main() -> None:
     _redirect_streams_for_noconsole()
     if _already_running():
-        webbrowser.open(f"http://127.0.0.1:{_port()}/")
+        webbrowser.open(f"http://127.0.0.1:{api_port()}/")
         return
     _supervise()
 

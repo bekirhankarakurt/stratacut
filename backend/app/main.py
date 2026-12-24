@@ -7,11 +7,14 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.api.routes_pdf import router as pdf_router
 from backend.app.api.routes_system import router as system_router
+from backend.app.core.config import LOOPBACK_HOSTS, allowed_origins
+from backend.app.core.local_access import LocalOriginMiddleware
 from backend.app.services.lan_rank_service import stop_lan_rank
 
 
@@ -29,12 +32,17 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="PDF Splitter Pro", lifespan=lifespan)
 
+# The last middleware added runs first: Host check, CORS, then the origin check.
+app.add_middleware(LocalOriginMiddleware, allowed_origins=allowed_origins())
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=list(LOOPBACK_HOSTS), www_redirect=False
 )
 
 app.include_router(pdf_router)
