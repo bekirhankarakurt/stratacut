@@ -23,6 +23,13 @@ def _pdf_bytes(pages: int = PAGE_COUNT) -> bytes:
     return data
 
 
+def _encrypted_pdf_bytes(user_pw: str) -> bytes:
+    with fitz.open(stream=_pdf_bytes(2), filetype="pdf") as doc:
+        return doc.tobytes(
+            encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner-test", user_pw=user_pw
+        )
+
+
 def _png_bytes() -> bytes:
     pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20))
     pix.clear_with(255)
@@ -195,3 +202,30 @@ def test_open_path_rejects_non_pdf_and_keeps_file(base_url: str, tmp_path: Path)
     )
     assert status == 422
     assert fake.exists()
+
+
+def test_upload_rejects_password_protected_pdf(base_url: str, workdir: Path) -> None:
+    status, body = _upload(base_url, "locked.pdf", _encrypted_pdf_bytes("user-test"))
+    assert status == 422
+    assert "parola" in body["detail"]
+    assert list((workdir / "sessions").iterdir()) == []
+
+
+def test_open_path_rejects_password_protected_pdf(base_url: str, tmp_path: Path) -> None:
+    locked = tmp_path / "locked.pdf"
+    locked.write_bytes(_encrypted_pdf_bytes("user-test"))
+    status, body = _post(
+        f"{base_url}/api/pdf/open-path",
+        json.dumps({"path": str(locked)}).encode(),
+        "application/json",
+    )
+    assert status == 422
+    assert "parola" in body["detail"]
+    assert locked.exists()
+
+
+def test_pdf_without_open_password_still_opens(base_url: str) -> None:
+    # Only an owner password: any reader opens it without asking.
+    status, body = _upload(base_url, "restricted.pdf", _encrypted_pdf_bytes(""))
+    assert status == 200
+    assert body["pageCount"] == 2
