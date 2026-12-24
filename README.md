@@ -1,5 +1,7 @@
 # StrataCut
 
+[![CI](https://github.com/bekirhankarakurt/stratacut/actions/workflows/ci.yml/badge.svg)](https://github.com/bekirhankarakurt/stratacut/actions/workflows/ci.yml)
+
 A local desktop app for previewing large PDFs and splitting them by page ranges, wrapped in a playful Minecraft-inspired, gamified UI.
 
 StrataCut keeps the PDF on your machine. A React dashboard talks to a FastAPI service on localhost. PyMuPDF renders thumbnails and writes the split files into a folder you choose.
@@ -8,7 +10,7 @@ StrataCut keeps the PDF on your machine. A React dashboard talks to a FastAPI se
 
 ### PDF workflow
 
-- **Upload.** Drop a `.pdf` onto the dashboard or pick one with the file input. The API accepts only `.pdf` files and rejects empty uploads. `POST /api/pdf/open-path` can also open a PDF that is already on disk.
+- **Upload.** Drop a `.pdf` onto the dashboard or pick one with the file input. The API accepts only `.pdf` files and rejects empty uploads and files whose content is not a PDF. `POST /api/pdf/open-path` can also open a PDF that is already on disk.
 - **Thumbnails and preview.** Page thumbnails and a larger JPEG preview are rendered on demand. The preview supports zoom, pan, and jump-to-page.
 - **Range mode.** Choose an inclusive start page and end page. Output pages are ordered with an optional first page and second page at the front, then the remaining pages in numeric order.
 - **Excluded pages.** Inside a range, skip pages with the spec parser in `frontend/src/utils/pageSpec.ts`. Tokens are separated by commas, semicolons, or whitespace. A token is a single page or an inclusive range (either order):
@@ -116,6 +118,18 @@ From the repository root, with the virtualenv above:
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest
 ```
+
+The tests generate their own small PDFs in a temporary folder. To run only the page-range and upload validation tests, pass `tests/test_split_validation.py`.
+
+Type-check and build the frontend:
+
+```powershell
+cd frontend
+npm ci
+npm run build
+```
+
+`npm run build` runs the TypeScript compiler first and stops on type errors. GitHub Actions runs the backend tests (Python 3.10 and 3.12) and this frontend build on Windows for every pull request and every push to `master`.
 
 ## Building a portable Windows EXE
 
