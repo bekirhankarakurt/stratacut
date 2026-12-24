@@ -41,7 +41,7 @@ Progress, coins, inventory, and profile live in the browser and are mirrored to 
 ## Tech stack
 
 - **Backend:** Python 3.10+, FastAPI, Uvicorn, Pydantic v2, PyMuPDF, Pillow, python-multipart
-- **Frontend:** React 18, TypeScript, Vite 5, Tailwind CSS, Three.js for the 3D TNT block
+- **Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS, Three.js for the 3D TNT block
 - **Desktop build:** PyInstaller, driven by `scripts/build-exe.ps1`
 - **Tests:** pytest
 
@@ -83,7 +83,7 @@ PDF bytes, thumbnails, and split files stay on loopback. LAN ranks use a separat
 
 ## Getting started
 
-Windows, PowerShell, from the repository root. Python 3.10+ and Node.js LTS need to be on `PATH`.
+Windows, PowerShell, from the repository root. Python 3.10+ and Node.js LTS need to be on `PATH`. Both dev servers listen on `127.0.0.1` only, so other devices on the network cannot open them.
 
 ### Quick start
 
@@ -91,7 +91,7 @@ Windows, PowerShell, from the repository root. Python 3.10+ and Node.js LTS need
 .\start.ps1
 ```
 
-The script creates `.venv` and installs the backend on first run, runs `npm install` in `frontend/` when `node_modules` is missing, then starts Uvicorn on `127.0.0.1:8001` and Vite on port `5173`. When both respond, it opens `http://127.0.0.1:5173/`. Close the spawned PowerShell windows to stop the servers. If a port is already in use, that process is left running.
+The script creates `.venv` and installs the backend on first run, runs `npm install` in `frontend/` when `node_modules` is missing, then starts Uvicorn on `127.0.0.1:8001` and Vite on `127.0.0.1:5173`. When both respond, it opens `http://127.0.0.1:5173/`. Close the spawned PowerShell windows to stop the servers. If a port is already in use, that process is left running.
 
 ### Manual dev servers
 
@@ -119,7 +119,7 @@ From the repository root, with the virtualenv above:
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-The tests generate their own small PDFs in a temporary folder. To run only the page-range and upload validation tests, pass `tests/test_split_validation.py`. `tests/test_local_access.py` covers the Origin and Host checks.
+The tests generate their own small PDFs in a temporary folder. To run only the page-range and upload validation tests, pass `tests/test_split_validation.py`. `tests/test_local_access.py` covers the Origin and Host checks, and `tests/test_lan_listener.py` covers the LAN ranks listener.
 
 Type-check and build the frontend:
 
@@ -156,7 +156,7 @@ Progress (XP, game state, profile) is stored in `localStorage` and in a JSON fil
 LAN ranks are optional network traffic on the local network, and they do not carry PDF bytes, page images, or output paths. While the board is in use the backend:
 
 - Binds UDP port **18181** and broadcasts a small JSON profile (magic prefix `PDFC1`) to the subnet broadcast address about every 4 seconds.
-- Serves `GET /lan`, `POST /lan`, and `GET /lan/avatar` on `0.0.0.0:18181`.
+- Serves `GET /lan`, `POST /lan`, and `GET /lan/avatar` on `0.0.0.0:18181`. It sends no CORS headers and refuses requests that carry an `Origin` header or a `Sec-Fetch-Site` header other than `none`, so web pages cannot read or post profiles. `POST /lan` is not authenticated: any device on the network can post a profile. Bodies are limited to 64 KB, malformed fields are rejected, and one address can add at most 8 new players.
 - Walks the local private IPv4 `/24` and pulls `GET /lan` from peers. Avatar JPEGs are requested only from private or loopback addresses.
 - Opens a UDP socket to `8.8.8.8:80` solely to learn this machine’s LAN address. No profile or file data is sent.
 
