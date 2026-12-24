@@ -264,8 +264,18 @@ def close_other_sessions(keep_sid: str | None = None) -> None:
 
 def open_pdf(pdf_path: Path, filename: str | None = None) -> PdfSession:
     ensure_workdir()
-    doc = fitz.open(pdf_path)
     try:
+        doc = fitz.open(pdf_path)
+    except fitz.FileDataError:
+        doc = None
+    # Raised outside the handler: the PyMuPDF traceback keeps the file open, and
+    # Windows would then refuse to delete the rejected upload.
+    if doc is None:
+        raise ValidationError("Geçerli bir PDF dosyası değil.")
+    try:
+        # PyMuPDF sniffs content, so a renamed image or HTML file opens too.
+        if not doc.is_pdf:
+            raise ValidationError("Geçerli bir PDF dosyası değil.")
         page_count = doc.page_count
     finally:
         doc.close()
