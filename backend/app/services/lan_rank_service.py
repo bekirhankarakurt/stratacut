@@ -24,6 +24,8 @@ ONLINE_MS = 25_000
 BOARD_NAME = "PDFSplitterPro-lan-ranks.json"
 MAX_PLAYERS = 200
 MAX_BODY = 65_536
+MAX_UNLOCKED = 250
+MAX_POSTED_PER_ADDRESS = 8
 
 _lock = threading.Lock()
 _players: dict[str, dict[str, Any]] = {}
@@ -35,6 +37,7 @@ _http: ThreadingHTTPServer | None = None
 _stop = threading.Event()
 _last_scan = 0.0
 _scan_mutex = threading.Lock()
+_post_mutex = threading.Lock()
 
 _ALLOWED = {
     "id",
@@ -63,6 +66,8 @@ _ALLOWED = {
     "avatarAt",
 }
 
+_TEXT_FIELDS = {"id", "name", "host", "rank", "theme", "activity", "bio"}
+_FLAG_FIELDS = {"deadly", "hasAvatar"}
 _UDP_KEYS = {k for k in _ALLOWED if k not in ("unlocked",)}
 _KEEP = ("bio", "unlocked", "hasAvatar", "avatarAt", "ip")
 _MONOTONIC = (
@@ -239,17 +244,22 @@ def clear_local_avatar() -> int:
     return stamp
 
 
+def _clean_text(value: object) -> str:
+    """Drop lone surrogates. They cannot be encoded, so one would break the whole board."""
+    return str(value or "").encode("utf-8", errors="ignore").decode("utf-8")
+
+
 def _sanitize(raw: dict[str, Any], src: str) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    pid = str(raw.get("id") or "")[:32]
-    name = str(raw.get("name") or "").strip()[:24]
+    pid = _clean_text(raw.get("id"))[:32]
+    name = _clean_text(raw.get("name")).strip()[:24]
     if not pid or not name:
         return None
     def _int(key: str, lo: int, hi: int) -> int:
         try:
             n = int(raw.get(key) or 0)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             n = 0
         return max(lo, min(hi, n))
 
@@ -263,7 +273,7 @@ def _sanitize(raw: dict[str, Any], src: str) -> dict[str, Any] | None:
     out = {
         "id": pid,
         "name": name,
-        "host": str(raw.get("host") or "")[:40],
+        "host": _clean_text(raw.get("host"))[:40],
         "level": _int("level", 1, 9999),
         "xp": _int("xp", 0, 100_000_000),
         "achievements": _int("achievements", 0, 999),
@@ -271,7 +281,7 @@ def _sanitize(raw: dict[str, Any], src: str) -> dict[str, Any] | None:
         "aliveDays": _int("aliveDays", 0, 100_000),
         "splits": _int("splits", 0, 1_000_000),
         "deaths": _int("deaths", 0, 1_000_000),
-        "rank": str(raw.get("rank") or "")[:40],
+        "rank": _clean_text(raw.get("rank"))[:40],
         "theme": theme,
         "activity": activity,
         "deadly": deadly,
@@ -285,7 +295,7 @@ def _sanitize(raw: dict[str, Any], src: str) -> dict[str, Any] | None:
         "seen": _now_ms(),
     }
     if "bio" in raw:
-        out["bio"] = str(raw.get("bio") or "").strip()[:140]
+        out["bio"] = _clean_text(raw.get("bio")).strip()[:140]
     if "hasAvatar" in raw:
         out["hasAvatar"] = raw.get("hasAvatar") in (True, 1, "1", "true", "True")
     if "avatarAt" in raw:
@@ -294,10 +304,11 @@ def _sanitize(raw: dict[str, Any], src: str) -> dict[str, Any] | None:
         unlocked_raw = raw.get("unlocked")
         unlocked: list[str] = []
         if isinstance(unlocked_raw, str):
-            unlocked = [x.strip()[:32] for x in unlocked_raw.split(",") if x.strip()]
+            unlocked = [x.strip()[:32] for x in _clean_text(unlocked_raw).split(",") if x.strip()]
         elif isinstance(unlocked_raw, list):
-            unlocked = [str(x).strip()[:32] for x in unlocked_raw if str(x).strip()]
-        out["unlocked"] = unlocked[:250]
+            texts = (_clean_text(x).strip() for x in unlocked_raw)
+            unlocked = [x[:32] for x in texts if x]
+        out["unlocked"] = unlocked[:MAX_UNLOCKED]
         out["achievements"] = max(int(out.get("achievements") or 0), len(out["unlocked"]))
     return out
 
@@ -315,7 +326,7 @@ def _union_ids(a: object, b: object) -> list[str]:
             if item not in seen:
                 seen.add(item)
                 out.append(item)
-    return out[:250]
+    return out[:MAX_UNLOCKED]
 
 
 def _merge_peer(prev: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
@@ -604,7 +615,63 @@ def _beacon_loop() -> None:
         _stop.wait(4.0)
 
 
+def _valid_field(key: str, value: object) -> bool:
+    if key in _TEXT_FIELDS:
+        return isinstance(value, str)
+    if key in _FLAG_FIELDS:
+        return isinstance(value, bool)
+    if key == "unlocked":
+        return (
+            isinstance(value, list)
+            and len(value) <= MAX_UNLOCKED
+            and all(isinstance(x, str) for x in value)
+        )
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_post(body: bytes) -> dict[str, Any] | None:
+    """Known fields of a posted profile, or None if it is malformed.
+
+    Unknown fields are ignored so that a newer version can add some.
+    """
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    row = {k: v for k, v in payload.items() if k in _ALLOWED}
+    if not all(_valid_field(k, v) for k, v in row.items()):
+        return None
+    ready = payload.get("ready", True)
+    if not isinstance(ready, bool):
+        return None
+    pid = row.get("id", "")
+    if not _clean_text(pid) or pid != _clean_text(pid) or len(pid) > 32:
+        return None
+    if ready and not _clean_text(row.get("name")).strip():
+        return None
+    # This PC's own row is published locally, never by a peer.
+    if pid == local_identity()["id"]:
+        return None
+    return {**row, "ready": ready}
+
+
+def _accept_post(row: dict[str, Any], ip: str) -> bool:
+    """Ingest a posted profile unless it would crowd other players off the board."""
+    with _post_mutex:
+        with _lock:
+            if row["id"] not in _players:
+                posted = sum(1 for p in _players.values() if p.get("ip") == ip)
+                if len(_players) >= MAX_PLAYERS or posted >= MAX_POSTED_PER_ADDRESS:
+                    return False
+        ingest(row, f"tcp:{ip}")
+    return True
+
+
 class _LanHandler(BaseHTTPRequestHandler):
+    timeout = 5  # seconds a client may stall before its thread is released
+
     def log_message(self, _fmt: str, *_args: object) -> None:  # noqa: D401
         return
 
@@ -613,11 +680,29 @@ class _LanHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(raw)
 
+    def _from_web_page(self) -> bool:
+        """Peers use plain sockets, so these headers only come from a browser."""
+        if self.headers.get("Origin") is not None:
+            return True
+        return self.headers.get("Sec-Fetch-Site", "none").strip().lower() != "none"
+
+    def _read_body(self) -> bytes | None:
+        try:
+            n = int(self.headers.get("Content-Length") or "0")
+            if n <= 0 or n > MAX_BODY:
+                return None
+            body = self.rfile.read(n)
+        except (ValueError, OSError):
+            return None
+        return body if len(body) == n else None
+
     def do_GET(self) -> None:  # noqa: N802
+        if self._from_web_page():
+            self._send(403, {"ok": False})
+            return
         path = self.path.split("?", 1)[0]
         if path == "/lan/avatar":
             raw = get_local_avatar()
@@ -627,7 +712,6 @@ class _LanHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(raw)))
-            self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(raw)
@@ -655,23 +739,21 @@ class _LanHandler(BaseHTTPRequestHandler):
         self._send(200, body)
 
     def do_POST(self) -> None:  # noqa: N802
+        # Read first: closing with unread data can reset the connection and lose the reply.
+        body = self._read_body()
+        if self._from_web_page():
+            self._send(403, {"ok": False})
+            return
         if self.path.split("?", 1)[0] != "/lan":
             self.send_error(404)
             return
-        try:
-            n = int(self.headers.get("Content-Length") or "0")
-        except ValueError:
-            n = 0
-        if n <= 0 or n > MAX_BODY:
+        row = _parse_post(body) if body is not None else None
+        if row is None:
             self._send(400, {"ok": False})
             return
-        try:
-            payload = json.loads(self.rfile.read(n).decode("utf-8"))
-        except Exception:
-            self._send(400, {"ok": False})
+        if not _accept_post(row, self.client_address[0]):
+            self._send(429, {"ok": False})
             return
-        if isinstance(payload, dict):
-            ingest(payload, f"tcp:{self.client_address[0]}")
         self._send(200, {"ok": True})
 
 
