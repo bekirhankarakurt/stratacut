@@ -4,8 +4,8 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   server: {
-    // true = 0.0.0.0 — Windows'ta localhost (::1) / 127.0.0.1 karisikligini azaltir
-    host: true,
+    // Yalnizca bu makine. Acik IPv4 adresi, Windows'ta localhost'un ::1'e baglanmasini onler
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
     proxy: {
