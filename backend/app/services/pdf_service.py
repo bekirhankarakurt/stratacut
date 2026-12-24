@@ -276,6 +276,8 @@ def open_pdf(pdf_path: Path, filename: str | None = None) -> PdfSession:
         # PyMuPDF sniffs content, so a renamed image or HTML file opens too.
         if not doc.is_pdf:
             raise ValidationError("Geçerli bir PDF dosyası değil.")
+        if doc.needs_pass:
+            raise ValidationError("PDF parola korumalı. Önce parolasını kaldırıp tekrar açın.")
         page_count = doc.page_count
     finally:
         doc.close()

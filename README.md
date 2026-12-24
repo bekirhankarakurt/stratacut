@@ -149,6 +149,8 @@ PDF upload, preview, and split traffic stays on `127.0.0.1`. Files are written t
 
 The API only answers requests addressed to `127.0.0.1` or `localhost`. It refuses calls that a browser makes for any page other than the app itself or, when run from source, the Vite dev server on port 5173, so other websites cannot open paths or delete output through it.
 
+Password-protected PDFs are rejected when opened. Remove the password first.
+
 Progress (XP, game state, profile) is stored in `localStorage` and in a JSON file beside the project during development, or beside the executable when packaged.
 
 LAN ranks are optional network traffic on the local network, and they do not carry PDF bytes, page images, or output paths. While the board is in use the backend:
