@@ -34,6 +34,22 @@ def _default_workdir() -> Path:
     return Path(__file__).resolve().parents[3] / "workdir"
 
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+VITE_DEV_PORT = 5173
+
+
+def api_port() -> int:
+    return int(os.getenv("PDFSPLITTER_PORT", "8001"))
+
+
+def allowed_origins() -> list[str]:
+    """Browser origins that may call the API: the app itself and, from source, Vite."""
+    ports = [api_port()]
+    if not getattr(sys, "frozen", False):
+        ports.append(VITE_DEV_PORT)
+    return [f"http://{host}:{port}" for port in ports for host in LOOPBACK_HOSTS]
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"

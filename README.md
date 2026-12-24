@@ -119,7 +119,7 @@ From the repository root, with the virtualenv above:
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-The tests generate their own small PDFs in a temporary folder. To run only the page-range and upload validation tests, pass `tests/test_split_validation.py`.
+The tests generate their own small PDFs in a temporary folder. To run only the page-range and upload validation tests, pass `tests/test_split_validation.py`. `tests/test_local_access.py` covers the Origin and Host checks.
 
 Type-check and build the frontend:
 
@@ -147,6 +147,8 @@ The packaged process listens on `127.0.0.1:8001` (override with the `PDFSPLITTER
 
 PDF upload, preview, and split traffic stays on `127.0.0.1`. Files are written to the working directory and to the output folders you pick. They are not uploaded to a remote service.
 
+The API only answers requests addressed to `127.0.0.1` or `localhost`. It refuses calls that a browser makes for any page other than the app itself or, when run from source, the Vite dev server on port 5173, so other websites cannot open paths or delete output through it.
+
 Progress (XP, game state, profile) is stored in `localStorage` and in a JSON file beside the project during development, or beside the executable when packaged.
 
 LAN ranks are optional network traffic on the local network, and they do not carry PDF bytes, page images, or output paths. While the board is in use the backend:
@@ -172,7 +174,7 @@ Not affiliated with or endorsed by Mojang or Microsoft. Minecraft is a trademark
 stratacut/
   backend/app/
     api/            routes_pdf.py, routes_system.py
-    core/           config, errors
+    core/           config, errors, local access check
     models/         request and response schemas
     services/       pdf_service.py, storage_service.py,
                     save_service.py, lan_rank_service.py
